@@ -2,6 +2,7 @@ package event
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/rand/v2"
 	"time"
 
@@ -16,6 +17,29 @@ type Event struct {
 	Seq        int64           `json:"seq"`
 	ProducedAt time.Time       `json:"produced_at"`
 	Payload    json.RawMessage `json:"payload"`
+}
+
+func (e Event) Poison() bool {
+	var payload struct {
+		Poison bool `json:"poison"`
+	}
+	_ = json.Unmarshal(e.Payload, &payload)
+	return payload.Poison
+}
+
+func (e Event) Validate() error {
+	if _, err := uuid.Parse(e.EventID); err != nil {
+		return fmt.Errorf("invalid event_id: %w", err)
+	}
+	if e.UserID == "" || e.Seq < 1 || e.ProducedAt.IsZero() || !json.Valid(e.Payload) {
+		return fmt.Errorf("event requires user_id, positive seq, produced_at and JSON payload")
+	}
+	switch e.Type {
+	case "page_view", "add_to_cart", "purchase":
+		return nil
+	default:
+		return fmt.Errorf("unknown event type %q", e.Type)
+	}
 }
 
 func New(userID string, seq int64) Event {

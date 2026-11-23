@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/twmb/franz-go/pkg/kgo"
+	sqlquery "highload/hw3/db"
 	"highload/hw3/internal/event"
 )
 
@@ -40,7 +41,7 @@ func TestProducerIntegration(t *testing.T) {
 		}
 		pending := event.New(c.podID+"-user-0", 21)
 		body, _ := json.Marshal(pending)
-		if _, err := db.Exec(ctx, "INSERT INTO generated_events(event_id,producer_id,user_id,seq,body) VALUES($1,$2,$3,$4,$5)", pending.EventID, c.podID, pending.UserID, pending.Seq, body); err != nil {
+		if _, err := db.Exec(ctx, sqlquery.InsertGeneratedEvent, pending.EventID, c.podID, pending.UserID, pending.Seq, body); err != nil {
 			t.Fatal(err)
 		}
 		resume := c
@@ -49,7 +50,7 @@ func TestProducerIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		var count, unacked int
-		if err := db.QueryRow(ctx, "SELECT count(*), count(*) FILTER (WHERE NOT acknowledged) FROM generated_events WHERE producer_id=$1", c.podID).Scan(&count, &unacked); err != nil {
+		if err := db.QueryRow(ctx, sqlquery.ProducerEventCounts, c.podID).Scan(&count, &unacked); err != nil {
 			t.Fatal(err)
 		}
 		if count != 62 || unacked != 0 {
@@ -83,7 +84,7 @@ func TestProducerIntegration(t *testing.T) {
 					t.Error(err)
 				}
 				var pending int
-				if err := db.QueryRow(ctx, "SELECT count(*) FROM generated_events WHERE producer_id=$1 AND NOT acknowledged", owner.podID).Scan(&pending); err != nil {
+				if err := db.QueryRow(ctx, sqlquery.PendingEventCount, owner.podID).Scan(&pending); err != nil {
 					t.Error(err)
 				} else if pending != 0 {
 					t.Errorf("%d events left unacknowledged after graceful stop", pending)
@@ -94,7 +95,7 @@ func TestProducerIntegration(t *testing.T) {
 		}()
 		for {
 			var count int
-			if err := db.QueryRow(ctx, "SELECT count(*) FROM generated_events WHERE producer_id=$1", owner.podID).Scan(&count); err != nil {
+			if err := db.QueryRow(ctx, sqlquery.GeneratedEventCount, owner.podID).Scan(&count); err != nil {
 				t.Fatal(err)
 			}
 			if count > 0 {
@@ -120,7 +121,7 @@ func TestProducerIntegration(t *testing.T) {
 
 func checkRecords(t *testing.T, ctx context.Context, db *pgx.Conn, c config) {
 	t.Helper()
-	rows, err := db.Query(ctx, "SELECT body FROM generated_events WHERE producer_id=$1", c.podID)
+	rows, err := db.Query(ctx, sqlquery.GeneratedEvents, c.podID)
 	if err != nil {
 		t.Fatal(err)
 	}

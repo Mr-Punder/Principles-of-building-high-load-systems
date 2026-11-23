@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/twmb/franz-go/pkg/kgo"
+	sqlquery "highload/hw3/db"
 	"highload/hw3/internal/event"
 )
 
@@ -30,7 +31,7 @@ func runProducer(ctx context.Context, c config) (resultErr error) {
 	}()
 	lockCtx, cancel := context.WithTimeout(ctx, databaseTimeout)
 	var locked bool
-	err = db.QueryRow(lockCtx, "SELECT pg_try_advisory_lock(hashtextextended($1, 1))", c.podID).Scan(&locked)
+	err = db.QueryRow(lockCtx, sqlquery.TryLockProducer, c.podID).Scan(&locked)
 	cancel()
 	if err != nil {
 		return err
@@ -66,7 +67,7 @@ func runProducer(ctx context.Context, c config) (resultErr error) {
 	seqs := make([]int64, c.users)
 	for i := range seqs {
 		queryCtx, cancel := context.WithTimeout(ctx, databaseTimeout)
-		err := db.QueryRow(queryCtx, "SELECT coalesce(max(seq), 0) FROM generated_events WHERE user_id = $1", p.userID(i)).Scan(&seqs[i])
+		err := db.QueryRow(queryCtx, sqlquery.LastSequence, p.userID(i)).Scan(&seqs[i])
 		cancel()
 		if err != nil {
 			return err
@@ -93,7 +94,7 @@ func runProducer(ctx context.Context, c config) (resultErr error) {
 			return err
 		}
 		writeCtx, cancel := context.WithTimeout(context.Background(), databaseTimeout)
-		_, err = db.Exec(writeCtx, "INSERT INTO generated_events(event_id,producer_id,user_id,seq,body) VALUES ($1,$2,$3,$4,$5)", e.EventID, c.podID, e.UserID, e.Seq, body)
+		_, err = db.Exec(writeCtx, sqlquery.InsertGeneratedEvent, e.EventID, c.podID, e.UserID, e.Seq, body)
 		cancel()
 		if err != nil {
 			return fmt.Errorf("journal event %s: %w", e.EventID, err)
@@ -127,7 +128,7 @@ func (p *producer) send(e event.Event, body []byte) error {
 	}
 	ackCtx, cancelAck := context.WithTimeout(context.Background(), databaseTimeout)
 	defer cancelAck()
-	if _, err := p.db.Exec(ackCtx, "UPDATE generated_events SET acknowledged = true WHERE event_id = $1", e.EventID); err != nil {
+	if _, err := p.db.Exec(ackCtx, sqlquery.AcknowledgeEvent, e.EventID); err != nil {
 		return fmt.Errorf("journal acknowledgement %s: %w", e.EventID, err)
 	}
 	record := results[0].Record
@@ -137,7 +138,7 @@ func (p *producer) send(e event.Event, body []byte) error {
 
 func (p *producer) recoverPending(ctx context.Context) error {
 	queryCtx, cancel := context.WithTimeout(ctx, databaseTimeout)
-	rows, err := p.db.Query(queryCtx, "SELECT body FROM generated_events WHERE producer_id = $1 AND NOT acknowledged ORDER BY user_id, seq", p.config.podID)
+	rows, err := p.db.Query(queryCtx, sqlquery.PendingEvents, p.config.podID)
 	if err != nil {
 		cancel()
 		return err

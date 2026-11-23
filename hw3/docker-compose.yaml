@@ -36,15 +36,22 @@ x-producer-env: &producer-env
   USERS_PER_PRODUCER: ${USERS_PER_PRODUCER:-10}
   EVENTS_PER_PRODUCER: ${EVENTS_PER_PRODUCER:-0}
 
-x-producer: &producer
+x-app: &app
   build: .
-  image: highload-hw3-producer:local
+  image: highload-hw3-app:local
+  restart: on-failure
   stop_grace_period: 150s
   depends_on:
     init-topics:
       condition: service_completed_successfully
     postgres:
       condition: service_healthy
+
+x-consumer-env: &consumer-env
+  KAFKA_BROKERS: kafka-1:9092,kafka-2:9092,kafka-3:9092
+  DATABASE_URL: postgres://lab:lab@postgres:5432/events?sslmode=disable
+  PROCESSING_DELAY_MS: ${PROCESSING_DELAY_MS:-20}
+  COMMIT_DELAY_MS: ${COMMIT_DELAY_MS:-0}
 
 services:
   kafka-1:
@@ -101,20 +108,39 @@ services:
       retries: 20
 
   producer-1:
-    <<: *producer
+    <<: *app
     environment:
       <<: *producer-env
       POD_ID: producer-1
   producer-2:
-    <<: *producer
+    <<: *app
     environment:
       <<: *producer-env
       POD_ID: producer-2
   producer-3:
-    <<: *producer
+    <<: *app
     environment:
       <<: *producer-env
       POD_ID: producer-3
+
+  consumer-1:
+    <<: *app
+    entrypoint: [consumer]
+    environment:
+      <<: *consumer-env
+      POD_ID: consumer-1
+  consumer-2:
+    <<: *app
+    entrypoint: [consumer]
+    environment:
+      <<: *consumer-env
+      POD_ID: consumer-2
+  consumer-3:
+    <<: *app
+    entrypoint: [consumer]
+    environment:
+      <<: *consumer-env
+      POD_ID: consumer-3
 
 volumes:
   kafka-1:

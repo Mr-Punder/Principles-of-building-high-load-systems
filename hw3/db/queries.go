@@ -25,3 +25,12 @@ var InsertProcessedEvent string
 
 //go:embed queries/increment_duplicate_count.sql
 var IncrementDuplicateCount string
+
+//go:embed queries/verify_expected_events.sql
+var VerifyExpectedEvents string
+
+//go:embed queries/verify_processed_events.sql
+var VerifyProcessedEvents string
+
+//go:embed queries/verify_state.sql
+var VerifyState string

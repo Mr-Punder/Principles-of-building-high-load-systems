@@ -1,3 +1,4 @@
 .env
 /producer
 /consumer
+/verify

@@ -3,6 +3,33 @@
 конфигурация: 3 брокера Kafka KRaft, 3 продюсера, 3 консьюмера и PostgreSQL.
 За работой системы наблюдаю через логи, Kafka CLI и `verify`.
 
+## Запуск
+
+Нужен Docker с Compose. Из корня репозитория:
+
+```bash
+cd hw3
+export KEY_MODE=user_id EVENTS_PER_PRODUCER=1000
+docker compose up -d --build
+```
+
+После завершения продюсеров дождаться `LAG=0` у всех партиций. проверить состояние:
+
+```bash
+docker compose exec -T kafka-1 /opt/kafka/bin/kafka-consumer-groups.sh \
+  --bootstrap-server kafka-1:9092 --group events-processor --describe
+```
+
+Проверка и остановка:
+
+```bash
+docker compose run --rm --no-deps verify
+docker compose stop
+```
+
+`docker compose down -v` удаляет данные перед новым опытом.
+Для запуска без ключа задать `export KEY_MODE=none`.
+
 ## Контрольный прогон
 
 продюсеры с `KEY_MODE=user_id`: по 1000 событий от каждого,

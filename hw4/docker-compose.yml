@@ -1,0 +1,122 @@
+name: highload-hw4
+
+x-hadoop: &hadoop
+  image: highload-hw4-hadoop:3.4.1
+  build:
+    context: ./hadoop
+    dockerfile_inline: |
+      FROM --platform=linux/amd64 apache/hadoop:3.4.1 AS hadoop
+      FROM eclipse-temurin:11-jre-jammy
+      ENV HADOOP_HOME=/opt/hadoop
+      ENV PATH="/opt/hadoop/bin:/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      COPY --from=hadoop /opt/hadoop/bin /opt/hadoop/bin
+      COPY --from=hadoop /opt/hadoop/libexec /opt/hadoop/libexec
+      COPY --from=hadoop /opt/hadoop/etc /opt/hadoop/etc
+      COPY --from=hadoop /opt/hadoop/share /opt/hadoop/share
+  user: "0:0"
+  environment:
+    HADOOP_CONF_DIR: /opt/hw4/conf
+    HADOOP_HEAPSIZE_MAX: "384"
+    LC_ALL: C
+  entrypoint: ["/bin/bash", "-c"]
+
+x-datanode: &datanode
+  <<: *hadoop
+  command: ["exec hdfs datanode"]
+  depends_on:
+    namenode:
+      condition: service_healthy
+
+services:
+  namenode:
+    <<: *hadoop
+    hostname: namenode
+    command:
+      - |
+        set -e
+        if [ ! -f /data/name/current/VERSION ]; then
+          hdfs namenode -format -nonInteractive
+        fi
+        exec hdfs namenode
+    volumes:
+      - ./hadoop:/opt/hw4:ro
+      - hdfs-name:/data/name
+    healthcheck:
+      test: ["CMD", "hdfs", "dfsadmin", "-safemode", "get"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+  datanode-1:
+    <<: *datanode
+    hostname: datanode-1
+    volumes:
+      - ./hadoop:/opt/hw4:ro
+      - hdfs-data-1:/data/blocks
+
+  datanode-2:
+    <<: *datanode
+    hostname: datanode-2
+    volumes:
+      - ./hadoop:/opt/hw4:ro
+      - hdfs-data-2:/data/blocks
+
+  datanode-3:
+    <<: *datanode
+    hostname: datanode-3
+    volumes:
+      - ./hadoop:/opt/hw4:ro
+      - hdfs-data-3:/data/blocks
+
+  hdfs-init:
+    <<: *hadoop
+    command: ["exec bash /opt/hw4/init.sh"]
+    depends_on:
+      - datanode-1
+      - datanode-2
+      - datanode-3
+    volumes:
+      - ./hadoop:/opt/hw4:ro
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8.14.39
+    environment:
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-admin-lab}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "127.0.0.1:8123:8123"
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./clickhouse/init:/docker-entrypoint-initdb.d:ro
+      - ./clickhouse/queries:/queries:ro
+
+  redis:
+    image: redis:7.4.8-alpine
+    command: ["redis-server", "/etc/redis/redis.conf"]
+    volumes:
+      - redis-data:/data
+      - ./redis/redis.conf:/etc/redis/redis.conf:ro
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
+  leaderboard:
+    build: ./redis
+    profiles: [tools]
+    environment:
+      REDIS_ADDR: redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  hdfs-name:
+  hdfs-data-1:
+  hdfs-data-2:
+  hdfs-data-3:
+  clickhouse-data:
+  redis-data:

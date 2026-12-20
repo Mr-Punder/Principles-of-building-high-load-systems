@@ -1,0 +1,91 @@
+name: ddia-hw1
+
+x-api: &api
+  image: ddia-hw1-app:local
+  pull_policy: never
+  healthcheck:
+    test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+services:
+  api-1:
+    <<: *api
+    build: .
+    environment: {POD: "1", DC: east, DEPLOYMENT: notes}
+    ports: ["127.0.0.1:18081:8080"]
+  api-2:
+    <<: *api
+    environment: {POD: "2", DC: west, DEPLOYMENT: notes}
+    ports: ["127.0.0.1:18082:8080"]
+
+  victoria:
+    image: victoriametrics/victoria-metrics:v1.115.0
+    command: ["-promscrape.config=/etc/scrape.yml", "-retentionPeriod=3d"]
+    volumes:
+      - ./scrape.yml:/etc/scrape.yml:ro
+      - metrics:/victoria-metrics-data
+
+  init-secret:
+    image: ddia-hw1-app:local
+    pull_policy: never
+    user: "0:0"
+    volumes: [admin-secret:/run/admin]
+    command: ["bootstrap", "secret"]
+
+  grafana:
+    image: grafana/grafana:11.6.13
+    depends_on:
+      init-secret: {condition: service_completed_successfully}
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/admin/password
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - admin-secret:/run/admin:ro
+      - grafana-data:/var/lib/grafana
+      - ./grafana/datasource.yaml:/etc/grafana/provisioning/datasources/victoria.yaml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health | grep -q 'ok'"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  issue-token:
+    image: ddia-hw1-app:local
+    pull_policy: never
+    user: "0:0"
+    command: ["bootstrap", "token"]
+    volumes:
+      - admin-secret:/run/admin:ro
+      - generator-token:/run/generator
+    depends_on:
+      grafana: {condition: service_healthy}
+
+  dashboard:
+    image: ddia-hw1-app:local
+    pull_policy: never
+    user: "10001:10001"
+    command: ["dashboard", "--app", "http://api-1:8080", "--grafana", "http://grafana:3000"]
+    volumes: [generator-token:/run/generator:ro]
+    depends_on:
+      issue-token: {condition: service_completed_successfully}
+      api-1: {condition: service_healthy}
+      api-2: {condition: service_healthy}
+      victoria: {condition: service_started}
+
+  load:
+    image: ddia-hw1-app:local
+    pull_policy: never
+    command: ["load"]
+    depends_on:
+      dashboard: {condition: service_completed_successfully}
+
+volumes:
+  admin-secret:
+  generator-token:
+  grafana-data:
+  metrics:
